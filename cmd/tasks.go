@@ -205,12 +205,13 @@ func runTasksList(cmd *cobra.Command, _ []string) error {
 
 	var tasks []asana.Task
 	effectiveAssignee := ""
+	effectiveListFields := append([]string(nil), listFields...)
 	if selection.Source == "project" {
 		params := asana.ListTasksParams{
 			ProjectGID: projectGID,
 			Completed:  listCompleted,
 			Limit:      listLimit,
-			Fields:     listFields,
+			Fields:     effectiveListFields,
 		}
 		tasks, err = s.Client.ListTasks(context.Background(), params)
 		if err != nil {
@@ -227,12 +228,15 @@ func runTasksList(cmd *cobra.Command, _ []string) error {
 			assignee = "me"
 		}
 		effectiveAssignee = assignee
+		if assignee != "" && !strings.EqualFold(assignee, "me") {
+			effectiveListFields = ensureField(effectiveListFields, "assignee.name")
+		}
 		params := asana.ListTasksParams{
 			WorkspaceGID: selection.WorkspaceGID,
 			Assignee:     assignee,
 			Completed:    listCompleted,
 			Limit:        listLimit,
-			Fields:       listFields,
+			Fields:       effectiveListFields,
 		}
 		tasks, err = s.Client.ListTasks(context.Background(), params)
 		if err != nil {
@@ -272,7 +276,8 @@ func runTasksList(cmd *cobra.Command, _ []string) error {
 			)
 		}
 	}
-	return writeTaskListText(cmd.OutOrStdout(), selection.Warning, scopeSummary, tasks, emptyMessage)
+	showAssigneeColumn := effectiveAssignee != "" && !strings.EqualFold(effectiveAssignee, "me")
+	return writeTaskListText(cmd.OutOrStdout(), selection.Warning, scopeSummary, tasks, emptyMessage, listLimit, showAssigneeColumn)
 }
 
 func runTasksGet(cmd *cobra.Command, args []string) error {
@@ -528,7 +533,7 @@ func writeTaskDetailsText(w io.Writer, task asana.Task) error {
 	return output.WriteText(w, "%s\n", box)
 }
 
-func writeTaskListText(w io.Writer, warning, scopeSummary string, tasks []asana.Task, emptyMessage string) error {
+func writeTaskListText(w io.Writer, warning, scopeSummary string, tasks []asana.Task, emptyMessage string, limit int, showAssigneeColumn bool) error {
 	subtleStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("241"))
 	scopeStyle := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("39"))
 	headerStyle := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("252"))
@@ -543,6 +548,10 @@ func writeTaskListText(w io.Writer, warning, scopeSummary string, tasks []asana.
 	if err := output.WriteText(w, "%s\n", scopeStyle.Render("Scope: "+scopeSummary)); err != nil {
 		return err
 	}
+	summary := fmt.Sprintf("Showing %d task(s) (limit=%d)", len(tasks), limit)
+	if err := output.WriteText(w, "%s\n", subtleStyle.Render(summary)); err != nil {
+		return err
+	}
 	if len(tasks) == 0 {
 		return output.WriteText(w, "%s\n", subtleStyle.Render(emptyMessage))
 	}
@@ -550,19 +559,31 @@ func writeTaskListText(w io.Writer, warning, scopeSummary string, tasks []asana.
 	const (
 		gidWidth    = 16
 		statusWidth = 9
+		assigneeW   = 18
 		dueWidth    = 10
 		nameWidth   = 72
 	)
 
-	header := lipgloss.JoinHorizontal(
-		lipgloss.Top,
+	headerParts := []string{
 		headerStyle.Width(gidWidth).Render("ID"),
 		"  ",
 		headerStyle.Width(statusWidth).Render("Status"),
+	}
+	if showAssigneeColumn {
+		headerParts = append(headerParts,
+			"  ",
+			headerStyle.Width(assigneeW).Render("Assignee"),
+		)
+	}
+	headerParts = append(headerParts,
 		"  ",
 		headerStyle.Width(dueWidth).Render("Due"),
 		"  ",
 		headerStyle.Width(nameWidth).Render("Name"),
+	)
+	header := lipgloss.JoinHorizontal(
+		lipgloss.Top,
+		headerParts...,
 	)
 
 	lines := []string{header}
@@ -579,15 +600,30 @@ func writeTaskListText(w io.Writer, warning, scopeSummary string, tasks []asana.
 			dueOn = "-"
 		}
 
-		row := lipgloss.JoinHorizontal(
-			lipgloss.Top,
+		rowParts := []string{
 			lipgloss.NewStyle().Width(gidWidth).Render(truncateRunes(task.GID, gidWidth)),
 			"  ",
 			statusRendered,
+		}
+		if showAssigneeColumn {
+			assignee := "-"
+			if task.Assignee != nil && strings.TrimSpace(task.Assignee.Name) != "" {
+				assignee = task.Assignee.Name
+			}
+			rowParts = append(rowParts,
+				"  ",
+				lipgloss.NewStyle().Width(assigneeW).Render(truncateRunes(assignee, assigneeW)),
+			)
+		}
+		rowParts = append(rowParts,
 			"  ",
 			lipgloss.NewStyle().Width(dueWidth).Render(truncateRunes(dueOn, dueWidth)),
 			"  ",
 			lipgloss.NewStyle().Width(nameWidth).Render(truncateRunes(strings.TrimSpace(task.Name), nameWidth)),
+		)
+		row := lipgloss.JoinHorizontal(
+			lipgloss.Top,
+			rowParts...,
 		)
 		lines = append(lines, row)
 	}
@@ -610,4 +646,13 @@ func truncateRunes(value string, limit int) string {
 		return string(runes[:limit])
 	}
 	return string(runes[:limit-1]) + "…"
+}
+
+func ensureField(fields []string, field string) []string {
+	for _, existing := range fields {
+		if existing == field {
+			return fields
+		}
+	}
+	return append(fields, field)
 }
