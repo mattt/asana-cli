@@ -209,14 +209,14 @@ func TestListProjects(t *testing.T) {
 	client := NewClient("token")
 	client.SetBaseURL(server.URL)
 
-	projects, err := client.ListProjects(context.Background(), "w1", []string{"gid", "name", "archived"})
+	projects, err := client.ListProjects(context.Background(), "w1", []string{"gid", "name", "archived"}, 20)
 	if err != nil {
 		t.Fatalf("ListProjects() error = %v", err)
 	}
 	if len(projects) != 1 || projects[0].GID != "p1" {
 		t.Fatalf("projects = %#v, want one project with gid p1", projects)
 	}
-	for _, fragment := range []string{"/projects?", "workspace=w1", "opt_fields=gid%2Cname%2Carchived"} {
+	for _, fragment := range []string{"/projects?", "workspace=w1", "opt_fields=gid%2Cname%2Carchived", "limit=20"} {
 		if !strings.Contains(gotPath, fragment) {
 			t.Fatalf("request path = %q, missing %q", gotPath, fragment)
 		}

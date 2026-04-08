@@ -197,9 +197,12 @@ func (c *Client) GetWorkspace(ctx context.Context, workspaceGID string, fields [
 	return response.Data, nil
 }
 
-func (c *Client) ListProjects(ctx context.Context, workspaceGID string, fields []string) ([]Project, error) {
+func (c *Client) ListProjects(ctx context.Context, workspaceGID string, fields []string, limit int) ([]Project, error) {
 	query := url.Values{}
 	query.Set("workspace", workspaceGID)
+	if limit > 0 {
+		query.Set("limit", fmt.Sprintf("%d", limit))
+	}
 	if len(fields) > 0 {
 		query.Set("opt_fields", strings.Join(fields, ","))
 	}
