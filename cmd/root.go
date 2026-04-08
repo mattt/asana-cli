@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/mattt/asana-cli/internal"
 	"github.com/spf13/cobra"
 )
 
@@ -13,6 +14,7 @@ var jsonOutput bool
 var rootCmd = &cobra.Command{
 	Use:           "asana",
 	Short:         "Command-line interface for Asana",
+	Version:       internal.Version(),
 	SilenceUsage:  true,
 	SilenceErrors: true,
 }

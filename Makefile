@@ -18,6 +18,7 @@ all: asana
 
 asana:
 	CGO_ENABLED=0 $(GO) build -o $@ \
+		-ldflags "-X github.com/mattt/asana-cli/internal.version=$(ASANA_CLI_VERSION) -w" \
 		main.go
 
 .PHONY: install
