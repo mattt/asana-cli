@@ -2,10 +2,13 @@
 
 Minimal Asana CLI for automation and fast human workflows.
 
-## Build
+## Install
 
-```bash
-go build -o asana .
+You can build from source and install it with these commands (requires Go 1.25 or later):
+
+```shell
+make
+sudo make install
 ```
 
 ## Authentication
@@ -15,6 +18,11 @@ Store a Personal Access Token (PAT) in macOS Keychain:
 ```bash
 ./asana auth login --token "$ASANA_PAT"
 ```
+
+Non-secret config is stored in TOML:
+
+- macOS default: `~/Library/Application Support/asana/config.toml`
+- `XDG_CONFIG_HOME` is respected when set
 
 `auth login` onboarding behavior:
 
@@ -209,12 +217,3 @@ You can pass an Asana URL directly to the root command:
 ```
 
 This automatically detects the resource type and renders the matching view command. Add `--web` to open that URL in your browser.
-
-## Config
-
-Non-secret config is stored in TOML:
-
-- macOS default: `~/Library/Application Support/asana/config.toml`
-- `XDG_CONFIG_HOME` is respected when set
-
-PAT is not stored in config; it is stored in Keychain.
