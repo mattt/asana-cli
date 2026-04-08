@@ -68,10 +68,10 @@ List tasks in a specific project:
 
 `./asana tasks` is a shortcut for `./asana tasks list`.
 
-Get one task:
+View one task:
 
 ```bash
-./asana tasks get <task-gid>
+./asana tasks view <task-gid-or-url>
 ```
 
 Create a task:
@@ -80,16 +80,22 @@ Create a task:
 ./asana tasks create --name "Draft spec" --workspace "<workspace-gid-or-name>"
 ```
 
-Update a task:
+Edit a task:
 
 ```bash
-./asana tasks update <task-gid> --name "Updated title" --completed false
+./asana tasks edit <task-gid-or-url> --name "Updated title" --completed false
 ```
 
 Add a comment:
 
 ```bash
-./asana tasks comment <task-gid> --text "LGTM"
+./asana tasks comment <task-gid-or-url> --body "LGTM"
+```
+
+Open task in browser:
+
+```bash
+./asana tasks view <task-gid-or-url> --web
 ```
 
 Set due date:
@@ -104,6 +110,12 @@ Complete a task:
 ./asana tasks complete <task-gid>
 ```
 
+Search tasks:
+
+```bash
+./asana tasks search --query "dashboard" --workspace "<workspace-gid-or-name>"
+```
+
 ## Workspace Commands
 
 List workspaces:
@@ -115,7 +127,7 @@ List workspaces:
 View one workspace:
 
 ```bash
-./asana workspaces get <workspace-gid>
+./asana workspaces view <workspace-gid-or-url>
 ```
 
 Set default workspace for commands that use config fallback:
@@ -155,7 +167,21 @@ List projects using configured default workspace:
 View one project:
 
 ```bash
-./asana projects get <project-gid>
+./asana projects view <project-gid-or-url>
+```
+
+Open project in browser:
+
+```bash
+./asana projects view <project-gid-or-url> --web
+```
+
+## Section Commands
+
+List sections in a project:
+
+```bash
+./asana sections list --project <project-gid-or-url>
 ```
 
 ## Output
@@ -163,16 +189,26 @@ View one project:
 Default output is text. Use JSON when needed:
 
 ```bash
-./asana --output json tasks list --workspace "<workspace-gid-or-name>"
+./asana --json="*" tasks list --workspace "<workspace-gid-or-name>"
 ```
 
-Shortcut:
+Select specific JSON fields (gh-style):
 
 ```bash
-./asana --json tasks list --workspace "<workspace-gid-or-name>"
+./asana --json=gid,name,completed tasks list --workspace "<workspace-gid-or-name>"
 ```
 
 Text output now includes scope context for list commands and prints explicit empty-result messages (for example, `No tasks found in My Tasks.`). Failures still return non-zero exit status.
+
+## URL Shortcut
+
+You can pass an Asana URL directly to the root command:
+
+```bash
+./asana "https://app.asana.com/1/<workspace-gid>/project/<project-gid>/task/<task-gid>"
+```
+
+This automatically detects the resource type and renders the matching view command. Add `--web` to open that URL in your browser.
 
 ## Config
 
