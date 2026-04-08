@@ -28,6 +28,7 @@ func TestListTasksBuildsExpectedQuery(t *testing.T) {
 		Completed:    "now",
 		Limit:        5,
 		Fields:       []string{"gid", "name"},
+		All:          false,
 	})
 	if err != nil {
 		t.Fatalf("ListTasks() error = %v", err)
@@ -112,7 +113,7 @@ func TestListUserTaskListTasks(t *testing.T) {
 	client := NewClient("token")
 	client.SetBaseURL(server.URL)
 
-	_, err := client.ListUserTaskListTasks(context.Background(), "utl-1", 10, "now", []string{"gid", "name"})
+	_, err := client.ListUserTaskListTasks(context.Background(), "utl-1", 10, "now", []string{"gid", "name"}, false)
 	if err != nil {
 		t.Fatalf("ListUserTaskListTasks() error = %v", err)
 	}
@@ -209,7 +210,7 @@ func TestListProjects(t *testing.T) {
 	client := NewClient("token")
 	client.SetBaseURL(server.URL)
 
-	projects, err := client.ListProjects(context.Background(), "w1", []string{"gid", "name", "archived"}, 20)
+	projects, err := client.ListProjects(context.Background(), "w1", []string{"gid", "name", "archived"}, 20, false)
 	if err != nil {
 		t.Fatalf("ListProjects() error = %v", err)
 	}

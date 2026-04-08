@@ -24,7 +24,7 @@ type Client struct {
 type Task struct {
 	GID             string           `json:"gid"`
 	Name            string           `json:"name"`
-	Completed       bool             `json:"completed,omitempty"`
+	Completed       bool             `json:"completed"`
 	Notes           string           `json:"notes,omitempty"`
 	ResourceSubtype string           `json:"resource_subtype,omitempty"`
 	PermalinkURL    string           `json:"permalink_url,omitempty"`
@@ -63,9 +63,30 @@ type Workspace struct {
 }
 
 type Project struct {
-	GID      string `json:"gid"`
-	Name     string `json:"name"`
-	Archived bool   `json:"archived,omitempty"`
+	GID          string       `json:"gid"`
+	Name         string       `json:"name"`
+	Archived     bool         `json:"archived,omitempty"`
+	Notes        string       `json:"notes,omitempty"`
+	PermalinkURL string       `json:"permalink_url,omitempty"`
+	CreatedAt    string       `json:"created_at,omitempty"`
+	ModifiedAt   string       `json:"modified_at,omitempty"`
+	Owner        *CompactUser `json:"owner,omitempty"`
+	Team         struct {
+		GID  string `json:"gid"`
+		Name string `json:"name"`
+	} `json:"team,omitempty"`
+}
+
+type Section struct {
+	GID  string `json:"gid"`
+	Name string `json:"name"`
+}
+
+type Story struct {
+	GID       string      `json:"gid"`
+	Text      string      `json:"text,omitempty"`
+	CreatedAt string      `json:"created_at,omitempty"`
+	CreatedBy CompactUser `json:"created_by"`
 }
 
 type ListTasksParams struct {
@@ -74,6 +95,16 @@ type ListTasksParams struct {
 	UserTaskList string
 	Assignee     string
 	Completed    string
+	Limit        int
+	Fields       []string
+	All          bool
+}
+
+type SearchTasksParams struct {
+	WorkspaceGID string
+	Query        string
+	ProjectGID   string
+	Assignee     string
 	Limit        int
 	Fields       []string
 }
@@ -150,13 +181,7 @@ func (c *Client) ListTasks(ctx context.Context, params ListTasksParams) ([]Task,
 		query.Set("opt_fields", strings.Join(params.Fields, ","))
 	}
 
-	var response struct {
-		Data []Task `json:"data"`
-	}
-	if err := c.do(ctx, http.MethodGet, "tasks", query, nil, &response); err != nil {
-		return nil, err
-	}
-	return response.Data, nil
+	return c.listTasks(ctx, "tasks", query, params.All)
 }
 
 type UserTaskList struct {
@@ -197,7 +222,7 @@ func (c *Client) GetWorkspace(ctx context.Context, workspaceGID string, fields [
 	return response.Data, nil
 }
 
-func (c *Client) ListProjects(ctx context.Context, workspaceGID string, fields []string, limit int) ([]Project, error) {
+func (c *Client) ListProjects(ctx context.Context, workspaceGID string, fields []string, limit int, all bool) ([]Project, error) {
 	query := url.Values{}
 	query.Set("workspace", workspaceGID)
 	if limit > 0 {
@@ -207,13 +232,7 @@ func (c *Client) ListProjects(ctx context.Context, workspaceGID string, fields [
 		query.Set("opt_fields", strings.Join(fields, ","))
 	}
 
-	var response struct {
-		Data []Project `json:"data"`
-	}
-	if err := c.do(ctx, http.MethodGet, "projects", query, nil, &response); err != nil {
-		return nil, err
-	}
-	return response.Data, nil
+	return c.listProjects(ctx, "projects", query, all)
 }
 
 func (c *Client) GetProject(ctx context.Context, projectGID string, fields []string) (Project, error) {
@@ -260,7 +279,7 @@ func (c *Client) GetMe(ctx context.Context) (Me, error) {
 	return response.Data, nil
 }
 
-func (c *Client) ListUserTaskListTasks(ctx context.Context, userTaskListGID string, limit int, completedSince string, fields []string) ([]Task, error) {
+func (c *Client) ListUserTaskListTasks(ctx context.Context, userTaskListGID string, limit int, completedSince string, fields []string, all bool) ([]Task, error) {
 	query := url.Values{}
 	if limit > 0 {
 		query.Set("limit", fmt.Sprintf("%d", limit))
@@ -272,10 +291,62 @@ func (c *Client) ListUserTaskListTasks(ctx context.Context, userTaskListGID stri
 		query.Set("opt_fields", strings.Join(fields, ","))
 	}
 
-	var response struct {
-		Data []Task `json:"data"`
+	return c.listTasks(ctx, path.Join("user_task_lists", userTaskListGID, "tasks"), query, all)
+}
+
+func (c *Client) ListSectionTasks(ctx context.Context, sectionGID string, limit int, completedSince string, fields []string, all bool) ([]Task, error) {
+	query := url.Values{}
+	if limit > 0 {
+		query.Set("limit", fmt.Sprintf("%d", limit))
 	}
-	if err := c.do(ctx, http.MethodGet, path.Join("user_task_lists", userTaskListGID, "tasks"), query, nil, &response); err != nil {
+	if completedSince != "" {
+		query.Set("completed_since", completedSince)
+	}
+	if len(fields) > 0 {
+		query.Set("opt_fields", strings.Join(fields, ","))
+	}
+	return c.listTasks(ctx, path.Join("sections", sectionGID, "tasks"), query, all)
+}
+
+func (c *Client) ListSections(ctx context.Context, projectGID string, fields []string, limit int, all bool) ([]Section, error) {
+	query := url.Values{}
+	if limit > 0 {
+		query.Set("limit", fmt.Sprintf("%d", limit))
+	}
+	if len(fields) > 0 {
+		query.Set("opt_fields", strings.Join(fields, ","))
+	}
+	return c.listSections(ctx, path.Join("projects", projectGID, "sections"), query, all)
+}
+
+func (c *Client) SearchTasks(ctx context.Context, params SearchTasksParams) ([]Task, error) {
+	query := url.Values{}
+	query.Set("text", params.Query)
+	if params.ProjectGID != "" {
+		query.Set("projects.any", params.ProjectGID)
+	}
+	if params.Assignee != "" {
+		query.Set("assignee.any", params.Assignee)
+	}
+	if params.Limit > 0 {
+		query.Set("limit", fmt.Sprintf("%d", params.Limit))
+	}
+	if len(params.Fields) > 0 {
+		query.Set("opt_fields", strings.Join(params.Fields, ","))
+	}
+	return c.listTasks(ctx, path.Join("workspaces", params.WorkspaceGID, "tasks", "search"), query, false)
+}
+
+func (c *Client) ListTaskStories(ctx context.Context, taskGID string, limit int) ([]Story, error) {
+	query := url.Values{}
+	if limit > 0 {
+		query.Set("limit", fmt.Sprintf("%d", limit))
+	}
+	query.Set("opt_fields", "text,created_at,created_by.name")
+	var response struct {
+		Data []Story `json:"data"`
+	}
+	if err := c.do(ctx, http.MethodGet, path.Join("tasks", taskGID, "stories"), query, nil, &response); err != nil {
 		return nil, err
 	}
 	return response.Data, nil
@@ -359,6 +430,81 @@ func (c *Client) AddComment(ctx context.Context, taskGID, text string) error {
 		},
 	}
 	return c.do(ctx, http.MethodPost, path.Join("tasks", taskGID, "stories"), nil, body, nil)
+}
+
+func (c *Client) listTasks(ctx context.Context, endpoint string, query url.Values, all bool) ([]Task, error) {
+	if !all {
+		var response struct {
+			Data []Task `json:"data"`
+		}
+		if err := c.do(ctx, http.MethodGet, endpoint, query, nil, &response); err != nil {
+			return nil, err
+		}
+		return response.Data, nil
+	}
+	return listAll[Task](ctx, c, endpoint, query)
+}
+
+func (c *Client) listProjects(ctx context.Context, endpoint string, query url.Values, all bool) ([]Project, error) {
+	if !all {
+		var response struct {
+			Data []Project `json:"data"`
+		}
+		if err := c.do(ctx, http.MethodGet, endpoint, query, nil, &response); err != nil {
+			return nil, err
+		}
+		return response.Data, nil
+	}
+	return listAll[Project](ctx, c, endpoint, query)
+}
+
+func (c *Client) listSections(ctx context.Context, endpoint string, query url.Values, all bool) ([]Section, error) {
+	if !all {
+		var response struct {
+			Data []Section `json:"data"`
+		}
+		if err := c.do(ctx, http.MethodGet, endpoint, query, nil, &response); err != nil {
+			return nil, err
+		}
+		return response.Data, nil
+	}
+	return listAll[Section](ctx, c, endpoint, query)
+}
+
+func listAll[T any](ctx context.Context, client *Client, endpoint string, query url.Values) ([]T, error) {
+	collected := make([]T, 0)
+	nextOffset := ""
+	for {
+		pageQuery := cloneValues(query)
+		if nextOffset != "" {
+			pageQuery.Set("offset", nextOffset)
+		}
+		var response struct {
+			Data     []T `json:"data"`
+			NextPage struct {
+				Offset string `json:"offset"`
+			} `json:"next_page"`
+		}
+		if err := client.do(ctx, http.MethodGet, endpoint, pageQuery, nil, &response); err != nil {
+			return nil, err
+		}
+		collected = append(collected, response.Data...)
+		if response.NextPage.Offset == "" {
+			break
+		}
+		nextOffset = response.NextPage.Offset
+	}
+	return collected, nil
+}
+
+func cloneValues(values url.Values) url.Values {
+	cloned := url.Values{}
+	for key, list := range values {
+		copyList := make([]string, len(list))
+		copy(copyList, list)
+		cloned[key] = copyList
+	}
+	return cloned
 }
 
 func (c *Client) do(ctx context.Context, method, endpoint string, query url.Values, body any, out any) error {

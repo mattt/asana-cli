@@ -129,7 +129,7 @@ func runAuthLogin(cmd *cobra.Command, _ []string) error {
 		if workspaceNotice != "" {
 			result["notice"] = workspaceNotice
 		}
-		return output.WriteJSON(cmd.OutOrStdout(), result)
+		return writeJSON(cmd, result)
 	}
 	if err := output.WriteText(cmd.OutOrStdout(), "Saved token to Keychain account %q.\n", account); err != nil {
 		return err
@@ -207,7 +207,7 @@ func runAuthStatus(cmd *cobra.Command, _ []string) error {
 	}
 
 	if currentOutputFormat() == "json" {
-		return output.WriteJSON(cmd.OutOrStdout(), status)
+		return writeJSON(cmd, status)
 	}
 	if status["authenticated"].(bool) {
 		if err := output.WriteText(cmd.OutOrStdout(), "Authenticated via %s.\n", status["source"]); err != nil {
@@ -240,7 +240,7 @@ func runAuthLogout(cmd *cobra.Command, _ []string) error {
 	}
 
 	if currentOutputFormat() == "json" {
-		return output.WriteJSON(cmd.OutOrStdout(), map[string]any{
+		return writeJSON(cmd, map[string]any{
 			"ok":      true,
 			"account": account,
 		})

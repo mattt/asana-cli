@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/mattt/asana-cli/internal/asana"
 	"github.com/mattt/asana-cli/internal/config"
 	"github.com/mattt/asana-cli/internal/output"
 	"github.com/spf13/cobra"
@@ -23,14 +24,14 @@ var workspacesListCmd = &cobra.Command{
 }
 
 var workspacesGetCmd = &cobra.Command{
-	Use:   "get <workspace-gid>",
-	Short: "Get workspace details",
+	Use:   "view <workspace-gid-or-url>",
+	Short: "View workspace details",
 	Aliases: []string{
-		"view",
+		"get",
 		"show",
 	},
 	Args: cobra.ExactArgs(1),
-	RunE: runWorkspacesGet,
+	RunE: runWorkspacesView,
 }
 
 var workspacesSetDefaultCmd = &cobra.Command{
@@ -63,7 +64,7 @@ func runWorkspacesList(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	if currentOutputFormat() == "json" {
-		return output.WriteJSON(cmd.OutOrStdout(), workspaces)
+		return writeJSON(cmd, workspaces)
 	}
 	for _, workspace := range workspaces {
 		if err := output.WriteText(cmd.OutOrStdout(), "%s\t%s\n", workspace.GID, workspace.Name); err != nil {
@@ -73,17 +74,22 @@ func runWorkspacesList(cmd *cobra.Command, _ []string) error {
 	return nil
 }
 
-func runWorkspacesGet(cmd *cobra.Command, args []string) error {
+func runWorkspacesView(cmd *cobra.Command, args []string) error {
+	return runWorkspacesViewByIdentifier(cmd, args[0])
+}
+
+func runWorkspacesViewByIdentifier(cmd *cobra.Command, identifier string) error {
 	s, err := loadSession()
 	if err != nil {
 		return err
 	}
-	workspace, err := s.Client.GetWorkspace(context.Background(), args[0], workspaceGetFields)
+	workspaceGID := resolveIdentifier(identifier, asana.ResourceWorkspace)
+	workspace, err := s.Client.GetWorkspace(context.Background(), workspaceGID, workspaceGetFields)
 	if err != nil {
 		return err
 	}
 	if currentOutputFormat() == "json" {
-		return output.WriteJSON(cmd.OutOrStdout(), workspace)
+		return writeJSON(cmd, workspace)
 	}
 	return output.WriteText(cmd.OutOrStdout(), "gid: %s\nname: %s\nis_organization: %t\n", workspace.GID, workspace.Name, workspace.IsOrganization)
 }
@@ -128,7 +134,7 @@ func runWorkspacesSetDefault(cmd *cobra.Command, args []string) error {
 		if defaultWorkspaceName != "" {
 			result["default_workspace_name"] = defaultWorkspaceName
 		}
-		return output.WriteJSON(cmd.OutOrStdout(), result)
+		return writeJSON(cmd, result)
 	}
 	if defaultWorkspaceName != "" {
 		return output.WriteText(cmd.OutOrStdout(), "Set default workspace to %s (%s).\n", defaultWorkspaceName, cfg.DefaultWorkspaceGID)

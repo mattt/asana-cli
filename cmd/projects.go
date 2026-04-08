@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os/exec"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
@@ -26,14 +27,14 @@ var projectsListCmd = &cobra.Command{
 }
 
 var projectsGetCmd = &cobra.Command{
-	Use:   "get <project-gid>",
-	Short: "Get project details",
+	Use:   "view <project-gid-or-url>",
+	Short: "View project details",
 	Aliases: []string{
-		"view",
+		"get",
 		"show",
 	},
 	Args: cobra.ExactArgs(1),
-	RunE: runProjectsGet,
+	RunE: runProjectsView,
 }
 
 var (
@@ -43,6 +44,8 @@ var (
 	projectsSearch    string
 	projectsFields    []string
 	projectGetFields  []string
+	projectsListAll   bool
+	projectViewWeb    bool
 )
 
 func init() {
@@ -52,10 +55,12 @@ func init() {
 	projectsListCmd.Flags().StringVar(&projectsWorkspace, "workspace", "", "Workspace GID or exact name")
 	projectsListCmd.Flags().BoolVar(&projectsArchived, "archived", false, "Include archived projects")
 	projectsListCmd.Flags().IntVar(&projectsLimit, "limit", 20, "Maximum projects to return")
+	projectsListCmd.Flags().BoolVar(&projectsListAll, "all", false, "Fetch all projects across pages")
 	projectsListCmd.Flags().StringVar(&projectsSearch, "search", "", "Case-insensitive project name filter")
 	projectsListCmd.Flags().StringSliceVar(&projectsFields, "fields", []string{"gid", "name", "archived"}, "Project fields to fetch")
 
-	projectsGetCmd.Flags().StringSliceVar(&projectGetFields, "fields", []string{"gid", "name", "archived"}, "Project fields to fetch")
+	projectsGetCmd.Flags().StringSliceVar(&projectGetFields, "fields", []string{"gid", "name", "archived", "owner.name", "created_at", "modified_at", "permalink_url", "notes", "team.name"}, "Project fields to fetch")
+	projectsGetCmd.Flags().BoolVarP(&projectViewWeb, "web", "w", false, "Open project in browser")
 }
 
 func runProjectsList(cmd *cobra.Command, _ []string) error {
@@ -69,7 +74,7 @@ func runProjectsList(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
-	projects, err := s.Client.ListProjects(context.Background(), selection.WorkspaceGID, projectsFields, projectsLimit)
+	projects, err := s.Client.ListProjects(context.Background(), selection.WorkspaceGID, projectsFields, projectsLimit, projectsListAll)
 	if err != nil {
 		return err
 	}
@@ -96,7 +101,7 @@ func runProjectsList(cmd *cobra.Command, _ []string) error {
 		projects = filtered
 	}
 	if currentOutputFormat() == "json" {
-		return output.WriteJSON(cmd.OutOrStdout(), projects)
+		return writeJSON(cmd, projects)
 	}
 	workspaceLabel := selection.WorkspaceGID
 	if selection.WorkspaceName != "" {
@@ -118,26 +123,34 @@ func runProjectsList(cmd *cobra.Command, _ []string) error {
 			emptyMessage = fmt.Sprintf("No projects found in workspace %s.", selection.WorkspaceGID)
 		}
 	}
-	return writeProjectsListText(cmd.OutOrStdout(), selection.Warning, scopeSummary, projects, emptyMessage)
+	return writeProjectsListText(cmd.OutOrStdout(), cmd.ErrOrStderr(), selection.Warning, scopeSummary, projects, emptyMessage)
 }
 
-func runProjectsGet(cmd *cobra.Command, args []string) error {
+func runProjectsView(cmd *cobra.Command, args []string) error {
+	return runProjectsViewByIdentifier(cmd, args[0])
+}
+
+func runProjectsViewByIdentifier(cmd *cobra.Command, identifier string) error {
 	s, err := loadSession()
 	if err != nil {
 		return err
 	}
 
-	project, err := s.Client.GetProject(context.Background(), args[0], projectGetFields)
+	projectGID := resolveIdentifier(identifier, asana.ResourceProject)
+	project, err := s.Client.GetProject(context.Background(), projectGID, projectGetFields)
 	if err != nil {
 		return err
 	}
+	if projectViewWeb {
+		return openURL(project.PermalinkURL)
+	}
 	if currentOutputFormat() == "json" {
-		return output.WriteJSON(cmd.OutOrStdout(), project)
+		return writeJSON(cmd, project)
 	}
 	return writeProjectDetailsText(cmd.OutOrStdout(), project)
 }
 
-func writeProjectsListText(w io.Writer, warning, scopeSummary string, projects []asana.Project, emptyMessage string) error {
+func writeProjectsListText(w io.Writer, errW io.Writer, warning, scopeSummary string, projects []asana.Project, emptyMessage string) error {
 	subtleStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("241"))
 	scopeStyle := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("39"))
 	headerStyle := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("252"))
@@ -145,14 +158,14 @@ func writeProjectsListText(w io.Writer, warning, scopeSummary string, projects [
 	archivedStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("244"))
 
 	if warning != "" {
-		if err := output.WriteText(w, "%s\n", subtleStyle.Render("Note: "+warning)); err != nil {
+		if err := output.WriteText(errW, "%s\n", subtleStyle.Render("Note: "+warning)); err != nil {
 			return err
 		}
 	}
-	if err := output.WriteText(w, "%s\n", scopeStyle.Render("Scope: "+scopeSummary)); err != nil {
+	if err := output.WriteText(errW, "%s\n", scopeStyle.Render("Scope: "+scopeSummary)); err != nil {
 		return err
 	}
-	if err := output.WriteText(w, "%s\n", subtleStyle.Render(fmt.Sprintf("Showing %d project(s)", len(projects)))); err != nil {
+	if err := output.WriteText(errW, "%s\n", subtleStyle.Render(fmt.Sprintf("Showing %d project(s)", len(projects)))); err != nil {
 		return err
 	}
 	if len(projects) == 0 {
@@ -216,6 +229,25 @@ func writeProjectDetailsText(w io.Writer, project asana.Project) error {
 		fmt.Sprintf("%s %s", labelStyle.Render("ID"), valueStyle.Render(project.GID)),
 		fmt.Sprintf("%s %s", labelStyle.Render("Status"), valueStyle.Render(status)),
 	}
+	if project.Owner != nil && strings.TrimSpace(project.Owner.Name) != "" {
+		lines = append(lines, fmt.Sprintf("%s %s", labelStyle.Render("Owner"), valueStyle.Render(project.Owner.Name)))
+	}
+	if strings.TrimSpace(project.Team.Name) != "" {
+		lines = append(lines, fmt.Sprintf("%s %s", labelStyle.Render("Team"), valueStyle.Render(project.Team.Name)))
+	}
+	if strings.TrimSpace(project.PermalinkURL) != "" {
+		lines = append(lines, fmt.Sprintf("%s %s", labelStyle.Render("URL"), valueStyle.Render(project.PermalinkURL)))
+	}
+	if strings.TrimSpace(project.CreatedAt) != "" {
+		lines = append(lines, fmt.Sprintf("%s %s", labelStyle.Render("Created"), valueStyle.Render(project.CreatedAt)))
+	}
+	if strings.TrimSpace(project.ModifiedAt) != "" {
+		lines = append(lines, fmt.Sprintf("%s %s", labelStyle.Render("Modified"), valueStyle.Render(project.ModifiedAt)))
+	}
+	notes := strings.TrimSpace(project.Notes)
+	if notes != "" {
+		lines = append(lines, "", fmt.Sprintf("%s\n%s", labelStyle.Render("Notes"), notes))
+	}
 
 	box := lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
@@ -224,4 +256,28 @@ func writeProjectDetailsText(w io.Writer, project asana.Project) error {
 		Render(strings.Join(lines, "\n"))
 
 	return output.WriteText(w, "%s\n", box)
+}
+
+func openProjectInBrowser(cmd *cobra.Command, identifier string) error {
+	s, err := loadSession()
+	if err != nil {
+		return err
+	}
+	projectGID := resolveIdentifier(identifier, asana.ResourceProject)
+	project, err := s.Client.GetProject(context.Background(), projectGID, []string{"permalink_url"})
+	if err != nil {
+		return err
+	}
+	return openURL(project.PermalinkURL)
+}
+
+func openURL(raw string) error {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return fmt.Errorf("resource has no permalink URL")
+	}
+	if err := exec.Command("open", trimmed).Start(); err == nil {
+		return nil
+	}
+	return exec.Command("xdg-open", trimmed).Start()
 }

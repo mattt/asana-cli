@@ -1,10 +1,15 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -28,14 +33,14 @@ var tasksListCmd = &cobra.Command{
 }
 
 var tasksGetCmd = &cobra.Command{
-	Use:   "get <task-gid>",
-	Short: "Get task details",
+	Use:   "view <task-gid-or-url>",
+	Short: "View task details",
 	Aliases: []string{
-		"view",
+		"get",
 		"show",
 	},
 	Args: cobra.ExactArgs(1),
-	RunE: runTasksGet,
+	RunE: runTasksView,
 }
 
 var tasksCreateCmd = &cobra.Command{
@@ -45,42 +50,54 @@ var tasksCreateCmd = &cobra.Command{
 }
 
 var tasksUpdateCmd = &cobra.Command{
-	Use:   "update <task-gid>",
-	Short: "Update a task",
-	Args:  cobra.ExactArgs(1),
-	RunE:  runTasksUpdate,
+	Use:   "edit <task-gid-or-url>",
+	Short: "Edit a task",
+	Aliases: []string{
+		"update",
+	},
+	Args: cobra.ExactArgs(1),
+	RunE: runTasksEdit,
 }
 
 var tasksCommentCmd = &cobra.Command{
-	Use:   "comment <task-gid>",
+	Use:   "comment <task-gid-or-url>",
 	Short: "Add a task comment",
 	Args:  cobra.ExactArgs(1),
 	RunE:  runTasksComment,
 }
 
 var tasksSetDueCmd = &cobra.Command{
-	Use:   "set-due <task-gid> --due-on YYYY-MM-DD",
+	Use:   "set-due <task-gid-or-url> --due-on YYYY-MM-DD",
 	Short: "Set task due date",
 	Args:  cobra.ExactArgs(1),
 	RunE:  runTasksSetDue,
 }
 
 var tasksCompleteCmd = &cobra.Command{
-	Use:   "complete <task-gid>",
+	Use:   "complete <task-gid-or-url>",
 	Short: "Set completed state",
 	Args:  cobra.ExactArgs(1),
 	RunE:  runTasksComplete,
 }
 
+var tasksSearchCmd = &cobra.Command{
+	Use:   "search",
+	Short: "Search tasks in a workspace",
+	RunE:  runTasksSearch,
+}
+
 var (
 	listWorkspace string
 	listProject   string
+	listSection   string
 	listAssignee  string
 	listCompleted string
 	listLimit     int
+	listAll       bool
 	listFields    []string
 
 	getFields []string
+	viewWeb   bool
 
 	createName      string
 	createNotes     string
@@ -95,11 +112,18 @@ var (
 	updateDueOn     string
 	updateCompleted string
 
-	commentText string
+	commentBody string
 
 	setDueOn string
 
 	completeValue bool
+
+	searchWorkspace string
+	searchQuery     string
+	searchProject   string
+	searchAssignee  string
+	searchLimit     int
+	searchFields    []string
 )
 
 func init() {
@@ -112,14 +136,18 @@ func init() {
 		tasksCommentCmd,
 		tasksSetDueCmd,
 		tasksCompleteCmd,
+		tasksSearchCmd,
 	)
 
 	tasksListCmd.Flags().StringVar(&listWorkspace, "workspace", "", "Workspace GID or exact name")
 	tasksListCmd.Flags().StringVar(&listProject, "project", "", "Project GID")
+	tasksListCmd.Flags().StringVar(&listSection, "section", "", "Section GID")
 	tasksListCmd.Flags().StringVar(&listAssignee, "assignee", "", "Assignee filter (e.g. me or user gid)")
 	tasksListCmd.Flags().StringVar(&listCompleted, "completed-since", "now", "Show tasks completed since timestamp or 'now'")
 	tasksListCmd.Flags().IntVar(&listLimit, "limit", 20, "Maximum tasks to return")
+	tasksListCmd.Flags().BoolVar(&listAll, "all", false, "Fetch all tasks across pages")
 	tasksListCmd.Flags().StringSliceVar(&listFields, "fields", []string{"gid", "name", "completed", "due_on"}, "Task fields to fetch")
+	tasksListCmd.Flags().Lookup("all").NoOptDefVal = "true"
 
 	tasksGetCmd.Flags().StringSliceVar(
 		&getFields,
@@ -141,6 +169,7 @@ func init() {
 		},
 		"Task fields to fetch",
 	)
+	tasksGetCmd.Flags().BoolVarP(&viewWeb, "web", "w", false, "Open task in browser")
 
 	tasksCreateCmd.Flags().StringVar(&createName, "name", "", "Task name")
 	tasksCreateCmd.Flags().StringVar(&createNotes, "notes", "", "Task notes")
@@ -156,13 +185,22 @@ func init() {
 	tasksUpdateCmd.Flags().StringVar(&updateDueOn, "due-on", "", "Due date in YYYY-MM-DD")
 	tasksUpdateCmd.Flags().StringVar(&updateCompleted, "completed", "", "Completed state: true or false")
 
-	tasksCommentCmd.Flags().StringVar(&commentText, "text", "", "Comment text")
-	tasksCommentCmd.MarkFlagRequired("text")
+	tasksCommentCmd.Flags().StringVar(&commentBody, "body", "", "Comment body")
+	tasksCommentCmd.Flags().StringVar(&commentBody, "text", "", "Comment body (deprecated alias)")
+	_ = tasksCommentCmd.Flags().MarkHidden("text")
 
 	tasksSetDueCmd.Flags().StringVar(&setDueOn, "due-on", "", "Due date in YYYY-MM-DD")
 	tasksSetDueCmd.MarkFlagRequired("due-on")
 
 	tasksCompleteCmd.Flags().BoolVar(&completeValue, "completed", true, "Completed state")
+
+	tasksSearchCmd.Flags().StringVar(&searchWorkspace, "workspace", "", "Workspace GID or exact name")
+	tasksSearchCmd.Flags().StringVar(&searchQuery, "query", "", "Search query")
+	tasksSearchCmd.Flags().StringVar(&searchProject, "project", "", "Project GID")
+	tasksSearchCmd.Flags().StringVar(&searchAssignee, "assignee", "", "Assignee (me or user gid)")
+	tasksSearchCmd.Flags().IntVar(&searchLimit, "limit", 20, "Maximum tasks to return")
+	tasksSearchCmd.Flags().StringSliceVar(&searchFields, "fields", []string{"gid", "name", "completed", "due_on"}, "Task fields to fetch")
+	_ = tasksSearchCmd.MarkFlagRequired("query")
 }
 
 func runTasksList(cmd *cobra.Command, _ []string) error {
@@ -171,19 +209,31 @@ func runTasksList(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
-	projectGID := strings.TrimSpace(listProject)
+	projectGID := resolveIdentifier(listProject, asana.ResourceProject)
+	sectionGID := strings.TrimSpace(listSection)
 	if projectGID != "" && strings.TrimSpace(listWorkspace) != "" {
 		return errors.New("--project cannot be combined with --workspace")
 	}
 	if projectGID != "" && strings.TrimSpace(listAssignee) != "" {
 		return errors.New("--project cannot be combined with --assignee")
 	}
+	if sectionGID != "" && projectGID != "" {
+		return errors.New("--section cannot be combined with --project")
+	}
+	if sectionGID != "" && strings.TrimSpace(listWorkspace) != "" {
+		return errors.New("--section cannot be combined with --workspace")
+	}
+	if sectionGID != "" && strings.TrimSpace(listAssignee) != "" {
+		return errors.New("--section cannot be combined with --assignee")
+	}
 
-	preferMyTasks := strings.TrimSpace(listWorkspace) == "" && strings.TrimSpace(listAssignee) == ""
+	preferMyTasks := strings.TrimSpace(listWorkspace) == "" && strings.TrimSpace(listAssignee) == "" && sectionGID == ""
 
 	selection := workspaceSelection{}
 	if projectGID != "" {
 		selection.Source = "project"
+	} else if sectionGID != "" {
+		selection.Source = "section"
 	} else if preferMyTasks {
 		taskList, taskListErr := s.Client.GetMyUserTaskList(context.Background())
 		if taskListErr == nil {
@@ -212,13 +262,19 @@ func runTasksList(cmd *cobra.Command, _ []string) error {
 			Completed:  listCompleted,
 			Limit:      listLimit,
 			Fields:     effectiveListFields,
+			All:        listAll,
 		}
 		tasks, err = s.Client.ListTasks(context.Background(), params)
 		if err != nil {
 			return err
 		}
+	} else if selection.Source == "section" {
+		tasks, err = s.Client.ListSectionTasks(context.Background(), sectionGID, listLimit, listCompleted, listFields, listAll)
+		if err != nil {
+			return err
+		}
 	} else if selection.Source == "my-tasks" && selection.UserTaskListID != "" {
-		tasks, err = s.Client.ListUserTaskListTasks(context.Background(), selection.UserTaskListID, listLimit, listCompleted, listFields)
+		tasks, err = s.Client.ListUserTaskListTasks(context.Background(), selection.UserTaskListID, listLimit, listCompleted, listFields, listAll)
 		if err != nil {
 			return fmt.Errorf("list My Tasks: %w", err)
 		}
@@ -237,6 +293,7 @@ func runTasksList(cmd *cobra.Command, _ []string) error {
 			Completed:    listCompleted,
 			Limit:        listLimit,
 			Fields:       effectiveListFields,
+			All:          listAll,
 		}
 		tasks, err = s.Client.ListTasks(context.Background(), params)
 		if err != nil {
@@ -244,13 +301,16 @@ func runTasksList(cmd *cobra.Command, _ []string) error {
 		}
 	}
 	if currentOutputFormat() == "json" {
-		return output.WriteJSON(cmd.OutOrStdout(), tasks)
+		return writeJSON(cmd, tasks)
 	}
 	scopeSummary := ""
 	emptyMessage := ""
 	if selection.Source == "project" {
 		scopeSummary = fmt.Sprintf("project %s (completed-since=%s)", projectGID, listCompleted)
 		emptyMessage = fmt.Sprintf("No tasks found in project %s (completed-since=%s).", projectGID, listCompleted)
+	} else if selection.Source == "section" {
+		scopeSummary = fmt.Sprintf("section %s (completed-since=%s)", sectionGID, listCompleted)
+		emptyMessage = fmt.Sprintf("No tasks found in section %s (completed-since=%s).", sectionGID, listCompleted)
 	} else if selection.Source == "my-tasks" {
 		scopeSummary = fmt.Sprintf("My Tasks (completed-since=%s)", listCompleted)
 		emptyMessage = "No tasks found in My Tasks."
@@ -277,20 +337,28 @@ func runTasksList(cmd *cobra.Command, _ []string) error {
 		}
 	}
 	showAssigneeColumn := effectiveAssignee != "" && !strings.EqualFold(effectiveAssignee, "me")
-	return writeTaskListText(cmd.OutOrStdout(), selection.Warning, scopeSummary, tasks, emptyMessage, listLimit, showAssigneeColumn)
+	return writeTaskListText(cmd.OutOrStdout(), cmd.ErrOrStderr(), selection.Warning, scopeSummary, tasks, emptyMessage, listLimit, showAssigneeColumn)
 }
 
-func runTasksGet(cmd *cobra.Command, args []string) error {
+func runTasksView(cmd *cobra.Command, args []string) error {
+	return runTasksViewByIdentifier(cmd, args[0])
+}
+
+func runTasksViewByIdentifier(cmd *cobra.Command, identifier string) error {
 	s, err := loadSession()
 	if err != nil {
 		return err
 	}
-	task, err := s.Client.GetTask(context.Background(), args[0], getFields)
+	taskGID := resolveIdentifier(identifier, asana.ResourceTask)
+	if viewWeb {
+		return openTaskWithSession(taskGID, s)
+	}
+	task, err := s.Client.GetTask(context.Background(), taskGID, getFields)
 	if err != nil {
 		return err
 	}
 	if currentOutputFormat() == "json" {
-		return output.WriteJSON(cmd.OutOrStdout(), task)
+		return writeJSON(cmd, task)
 	}
 	return writeTaskDetailsText(cmd.OutOrStdout(), task)
 }
@@ -308,15 +376,19 @@ func runTasksCreate(cmd *cobra.Command, _ []string) error {
 	if workspace == "" && createProject == "" {
 		return errors.New("create requires --workspace (or configured default workspace) or --project")
 	}
-	if createDueOn != "" && !isISODate(createDueOn) {
-		return errors.New("--due-on must be YYYY-MM-DD")
+	if createDueOn != "" {
+		resolved, err := resolveDate(createDueOn, time.Now())
+		if err != nil {
+			return err
+		}
+		createDueOn = resolved
 	}
 
 	input := asana.CreateTaskInput{
 		Name:         createName,
 		Notes:        createNotes,
 		WorkspaceGID: workspace,
-		ProjectGID:   createProject,
+		ProjectGID:   resolveIdentifier(createProject, asana.ResourceProject),
 		Assignee:     createAssignee,
 		DueOn:        createDueOn,
 	}
@@ -325,12 +397,12 @@ func runTasksCreate(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	if currentOutputFormat() == "json" {
-		return output.WriteJSON(cmd.OutOrStdout(), task)
+		return writeJSON(cmd, task)
 	}
 	return output.WriteText(cmd.OutOrStdout(), "Created task %s: %s\n", task.GID, task.Name)
 }
 
-func runTasksUpdate(cmd *cobra.Command, args []string) error {
+func runTasksEdit(cmd *cobra.Command, args []string) error {
 	s, err := loadSession()
 	if err != nil {
 		return err
@@ -351,10 +423,11 @@ func runTasksUpdate(cmd *cobra.Command, args []string) error {
 		changes++
 	}
 	if updateDueOn != "" {
-		if !isISODate(updateDueOn) {
-			return errors.New("--due-on must be YYYY-MM-DD")
+		resolved, err := resolveDate(updateDueOn, time.Now())
+		if err != nil {
+			return err
 		}
-		input.DueOn = &updateDueOn
+		input.DueOn = &resolved
 		changes++
 	}
 	if updateCompleted != "" {
@@ -369,12 +442,13 @@ func runTasksUpdate(cmd *cobra.Command, args []string) error {
 		return errors.New("no update flags provided")
 	}
 
-	task, err := s.Client.UpdateTask(context.Background(), args[0], input)
+	taskGID := resolveIdentifier(args[0], asana.ResourceTask)
+	task, err := s.Client.UpdateTask(context.Background(), taskGID, input)
 	if err != nil {
 		return err
 	}
 	if currentOutputFormat() == "json" {
-		return output.WriteJSON(cmd.OutOrStdout(), task)
+		return writeJSON(cmd, task)
 	}
 	return output.WriteText(cmd.OutOrStdout(), "Updated task %s.\n", task.GID)
 }
@@ -384,16 +458,25 @@ func runTasksComment(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(commentText) == "" {
-		return errors.New("--text cannot be empty")
+	taskGID := resolveIdentifier(args[0], asana.ResourceTask)
+	body := strings.TrimSpace(commentBody)
+	if body == "" {
+		text, err := editTaskComment(context.Background(), s.Client, taskGID)
+		if err != nil {
+			return err
+		}
+		body = text
 	}
-	if err := s.Client.AddComment(context.Background(), args[0], commentText); err != nil {
+	if body == "" {
+		return errors.New("comment body cannot be empty")
+	}
+	if err := s.Client.AddComment(context.Background(), taskGID, body); err != nil {
 		return err
 	}
 	if currentOutputFormat() == "json" {
-		return output.WriteJSON(cmd.OutOrStdout(), map[string]any{"ok": true, "task_gid": args[0]})
+		return writeJSON(cmd, map[string]any{"ok": true, "task_gid": taskGID})
 	}
-	return output.WriteText(cmd.OutOrStdout(), "Added comment to task %s.\n", args[0])
+	return output.WriteText(cmd.OutOrStdout(), "Added comment to task %s.\n", taskGID)
 }
 
 func runTasksSetDue(cmd *cobra.Command, args []string) error {
@@ -401,18 +484,20 @@ func runTasksSetDue(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	if !isISODate(setDueOn) {
-		return errors.New("--due-on must be YYYY-MM-DD")
+	resolvedDueOn, err := resolveDate(setDueOn, time.Now())
+	if err != nil {
+		return err
 	}
-	input := asana.UpdateTaskInput{DueOn: &setDueOn}
-	task, err := s.Client.UpdateTask(context.Background(), args[0], input)
+	input := asana.UpdateTaskInput{DueOn: &resolvedDueOn}
+	taskGID := resolveIdentifier(args[0], asana.ResourceTask)
+	task, err := s.Client.UpdateTask(context.Background(), taskGID, input)
 	if err != nil {
 		return err
 	}
 	if currentOutputFormat() == "json" {
-		return output.WriteJSON(cmd.OutOrStdout(), task)
+		return writeJSON(cmd, task)
 	}
-	return output.WriteText(cmd.OutOrStdout(), "Set due date for task %s to %s.\n", task.GID, setDueOn)
+	return output.WriteText(cmd.OutOrStdout(), "Set due date for task %s to %s.\n", task.GID, resolvedDueOn)
 }
 
 func runTasksComplete(cmd *cobra.Command, args []string) error {
@@ -421,19 +506,15 @@ func runTasksComplete(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	input := asana.UpdateTaskInput{Completed: &completeValue}
-	task, err := s.Client.UpdateTask(context.Background(), args[0], input)
+	taskGID := resolveIdentifier(args[0], asana.ResourceTask)
+	task, err := s.Client.UpdateTask(context.Background(), taskGID, input)
 	if err != nil {
 		return err
 	}
 	if currentOutputFormat() == "json" {
-		return output.WriteJSON(cmd.OutOrStdout(), task)
+		return writeJSON(cmd, task)
 	}
 	return output.WriteText(cmd.OutOrStdout(), "Set completed=%t for task %s.\n", completeValue, task.GID)
-}
-
-func isISODate(value string) bool {
-	_, err := time.Parse("2006-01-02", value)
-	return err == nil
 }
 
 func parseBool(value string) (bool, error) {
@@ -533,7 +614,7 @@ func writeTaskDetailsText(w io.Writer, task asana.Task) error {
 	return output.WriteText(w, "%s\n", box)
 }
 
-func writeTaskListText(w io.Writer, warning, scopeSummary string, tasks []asana.Task, emptyMessage string, limit int, showAssigneeColumn bool) error {
+func writeTaskListText(w io.Writer, errW io.Writer, warning, scopeSummary string, tasks []asana.Task, emptyMessage string, limit int, showAssigneeColumn bool) error {
 	subtleStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("241"))
 	scopeStyle := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("39"))
 	headerStyle := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("252"))
@@ -541,15 +622,15 @@ func writeTaskListText(w io.Writer, warning, scopeSummary string, tasks []asana.
 	completedStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("244"))
 
 	if warning != "" {
-		if err := output.WriteText(w, "%s\n", subtleStyle.Render("Note: "+warning)); err != nil {
+		if err := output.WriteText(errW, "%s\n", subtleStyle.Render("Note: "+warning)); err != nil {
 			return err
 		}
 	}
-	if err := output.WriteText(w, "%s\n", scopeStyle.Render("Scope: "+scopeSummary)); err != nil {
+	if err := output.WriteText(errW, "%s\n", scopeStyle.Render("Scope: "+scopeSummary)); err != nil {
 		return err
 	}
 	summary := fmt.Sprintf("Showing %d task(s) (limit=%d)", len(tasks), limit)
-	if err := output.WriteText(w, "%s\n", subtleStyle.Render(summary)); err != nil {
+	if err := output.WriteText(errW, "%s\n", subtleStyle.Render(summary)); err != nil {
 		return err
 	}
 	if len(tasks) == 0 {
@@ -635,6 +716,163 @@ func writeTaskListText(w io.Writer, warning, scopeSummary string, tasks []asana.
 		Render(strings.Join(lines, "\n"))
 
 	return output.WriteText(w, "%s\n", box)
+}
+
+func runTasksSearch(cmd *cobra.Command, _ []string) error {
+	s, err := loadSession()
+	if err != nil {
+		return err
+	}
+	selection, err := resolveWorkspaceSelection(context.Background(), s, searchWorkspace, false)
+	if err != nil {
+		return err
+	}
+	params := asana.SearchTasksParams{
+		WorkspaceGID: selection.WorkspaceGID,
+		Query:        strings.TrimSpace(searchQuery),
+		ProjectGID:   resolveIdentifier(searchProject, asana.ResourceProject),
+		Assignee:     strings.TrimSpace(searchAssignee),
+		Limit:        searchLimit,
+		Fields:       searchFields,
+	}
+	tasks, err := s.Client.SearchTasks(context.Background(), params)
+	if err != nil {
+		return err
+	}
+	if currentOutputFormat() == "json" {
+		return writeJSON(cmd, tasks)
+	}
+	workspaceLabel := selection.WorkspaceGID
+	if selection.WorkspaceName != "" {
+		workspaceLabel = fmt.Sprintf("%s (%s)", selection.WorkspaceName, selection.WorkspaceGID)
+	}
+	scopeSummary := fmt.Sprintf("workspace %s (%s, query=%q)", workspaceLabel, selection.Source, strings.TrimSpace(searchQuery))
+	return writeTaskListText(cmd.OutOrStdout(), cmd.ErrOrStderr(), selection.Warning, scopeSummary, tasks, "No tasks matched search query.", searchLimit, false)
+}
+
+func openTaskInBrowser(cmd *cobra.Command, identifier string) error {
+	s, err := loadSession()
+	if err != nil {
+		return err
+	}
+	taskGID := resolveIdentifier(identifier, asana.ResourceTask)
+	return openTaskWithSession(taskGID, s)
+}
+
+func openTaskWithSession(taskGID string, s session) error {
+	task, err := s.Client.GetTask(context.Background(), taskGID, []string{"permalink_url"})
+	if err != nil {
+		return err
+	}
+	return openURL(task.PermalinkURL)
+}
+
+func resolveDate(input string, now time.Time) (string, error) {
+	value := strings.ToLower(strings.TrimSpace(input))
+	if value == "" {
+		return "", errors.New("--due-on must not be empty")
+	}
+	if _, err := time.Parse("2006-01-02", value); err == nil {
+		return value, nil
+	}
+	switch value {
+	case "today":
+		return now.Format("2006-01-02"), nil
+	case "tomorrow":
+		return now.Add(24 * time.Hour).Format("2006-01-02"), nil
+	}
+	if matches := regexp.MustCompile(`^\+(\d+)d$`).FindStringSubmatch(value); len(matches) == 2 {
+		dayCount, err := time.ParseDuration(matches[1] + "h")
+		if err != nil {
+			return "", errors.New("--due-on relative day value is invalid")
+		}
+		return now.Add(dayCount * 24).Format("2006-01-02"), nil
+	}
+	weekdays := map[string]time.Weekday{
+		"sunday":    time.Sunday,
+		"monday":    time.Monday,
+		"tuesday":   time.Tuesday,
+		"wednesday": time.Wednesday,
+		"thursday":  time.Thursday,
+		"friday":    time.Friday,
+		"saturday":  time.Saturday,
+	}
+	if weekday, ok := weekdays[value]; ok {
+		delta := (int(weekday) - int(now.Weekday()) + 7) % 7
+		if delta == 0 {
+			delta = 7
+		}
+		return now.AddDate(0, 0, delta).Format("2006-01-02"), nil
+	}
+	return "", errors.New("--due-on must be YYYY-MM-DD, today, tomorrow, weekday name, or +Nd")
+}
+
+func editTaskComment(ctx context.Context, client *asana.Client, taskGID string) (string, error) {
+	if !canUseInteractivePrompt() {
+		return "", errors.New("comment body is required in non-interactive mode (--body)")
+	}
+	task, err := client.GetTask(ctx, taskGID, []string{"name", "notes"})
+	if err != nil {
+		return "", err
+	}
+	stories, _ := client.ListTaskStories(ctx, taskGID, 5)
+
+	initial := bytes.NewBufferString("\n")
+	initial.WriteString("# Write your comment above this line.\n")
+	initial.WriteString("#\n")
+	initial.WriteString("# Task: " + task.Name + "\n")
+	if strings.TrimSpace(task.Notes) != "" {
+		initial.WriteString("# Notes:\n")
+		for _, line := range strings.Split(task.Notes, "\n") {
+			initial.WriteString("# " + line + "\n")
+		}
+	}
+	if len(stories) > 0 {
+		initial.WriteString("# Recent comments:\n")
+		for _, story := range stories {
+			if strings.TrimSpace(story.Text) == "" {
+				continue
+			}
+			author := story.CreatedBy.Name
+			if author == "" {
+				author = "unknown"
+			}
+			initial.WriteString(fmt.Sprintf("# - %s: %s\n", author, strings.ReplaceAll(story.Text, "\n", " ")))
+		}
+	}
+
+	editor := strings.TrimSpace(os.Getenv("EDITOR"))
+	if editor == "" {
+		editor = "vi"
+	}
+	tmpDir := os.TempDir()
+	path := filepath.Join(tmpDir, "asana-comment.txt")
+	if err := os.WriteFile(path, initial.Bytes(), 0o600); err != nil {
+		return "", err
+	}
+	defer os.Remove(path)
+
+	edit := exec.Command(editor, path)
+	edit.Stdin = os.Stdin
+	edit.Stdout = os.Stdout
+	edit.Stderr = os.Stderr
+	if err := edit.Run(); err != nil {
+		return "", err
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	lines := strings.Split(string(content), "\n")
+	bodyLines := make([]string, 0, len(lines))
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		bodyLines = append(bodyLines, line)
+	}
+	return strings.TrimSpace(strings.Join(bodyLines, "\n")), nil
 }
 
 func truncateRunes(value string, limit int) string {
