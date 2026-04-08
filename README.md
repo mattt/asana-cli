@@ -1,6 +1,7 @@
 # asana
 
-Minimal Asana CLI for automation and fast human workflows.
+A minimal CLI for [Asana](https://asana.com),
+built for automation and fast human workflows.
 
 ## Install
 
