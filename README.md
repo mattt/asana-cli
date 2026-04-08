@@ -218,3 +218,8 @@ asana "https://app.asana.com/1/<workspace-gid>/project/<project-gid>/task/<task-
 ```
 
 This automatically detects the resource type and renders the matching view command. Add `--web` to open that URL in your browser.
+
+## License
+
+This project is available under the MIT license.
+See the LICENSE file for more info.
