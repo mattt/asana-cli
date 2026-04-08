@@ -1,15 +1,19 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/mattt/asana-cli/internal"
+	"github.com/mattt/asana-cli/internal/asana"
 	"github.com/spf13/cobra"
 )
 
 var outputFormat string
-var jsonOutput bool
+var jsonFieldsRaw string
+var rootWeb bool
 
 var rootCmd = &cobra.Command{
 	Use:           "asana",
@@ -17,6 +21,8 @@ var rootCmd = &cobra.Command{
 	Version:       internal.Version(),
 	SilenceUsage:  true,
 	SilenceErrors: true,
+	Args:          cobra.MaximumNArgs(1),
+	RunE:          runRoot,
 }
 
 func Execute() error {
@@ -27,23 +33,64 @@ func currentOutputFormat() string {
 	return outputFormat
 }
 
-func init() {
-	rootCmd.PersistentFlags().StringVar(&outputFormat, "output", "text", "Output format: text or json")
-	rootCmd.PersistentFlags().BoolVar(&jsonOutput, "json", false, "Shortcut for --output json")
-	rootCmd.PersistentPreRunE = func(_ *cobra.Command, _ []string) error {
-		if jsonOutput {
-			outputFormat = "json"
+func currentJSONFields() []string {
+	fields := strings.TrimSpace(jsonFieldsRaw)
+	if fields == "" || fields == "*" {
+		return nil
+	}
+	parts := strings.Split(fields, ",")
+	filtered := make([]string, 0, len(parts))
+	for _, part := range parts {
+		value := strings.TrimSpace(part)
+		if value != "" {
+			filtered = append(filtered, value)
 		}
-		return validateOutputFormat(outputFormat)
+	}
+	if len(filtered) == 0 {
+		return nil
+	}
+	return filtered
+}
+
+func init() {
+	rootCmd.PersistentFlags().StringVar(&jsonFieldsRaw, "json", "", "Output JSON with comma-separated fields (use '*' for full payload)")
+	rootCmd.Flags().BoolVarP(&rootWeb, "web", "w", false, "Open in browser when URL is passed directly")
+	rootCmd.PersistentPreRunE = func(_ *cobra.Command, _ []string) error {
+		if strings.TrimSpace(jsonFieldsRaw) != "" {
+			outputFormat = "json"
+			return nil
+		}
+		outputFormat = "text"
+		return nil
 	}
 
 	rootCmd.SetOut(os.Stdout)
 	rootCmd.SetErr(os.Stderr)
 }
 
-func validateOutputFormat(format string) error {
-	if format != "text" && format != "json" {
-		return fmt.Errorf("invalid output format %q (expected text or json)", format)
+func runRoot(cmd *cobra.Command, args []string) error {
+	if len(args) == 0 {
+		return cmd.Help()
 	}
-	return nil
+	resourceType, gid, err := asana.ParseResourceFromURL(args[0])
+	if err != nil {
+		return fmt.Errorf("unknown command %q", args[0])
+	}
+
+	switch resourceType {
+	case asana.ResourceTask:
+		if rootWeb {
+			return openTaskInBrowser(cmd, gid)
+		}
+		return runTasksViewByIdentifier(cmd, gid)
+	case asana.ResourceProject:
+		if rootWeb {
+			return openProjectInBrowser(cmd, gid)
+		}
+		return runProjectsViewByIdentifier(cmd, gid)
+	case asana.ResourceWorkspace:
+		return runWorkspacesViewByIdentifier(cmd, gid)
+	default:
+		return errors.New("unsupported Asana URL resource")
+	}
 }
