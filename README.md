@@ -16,7 +16,7 @@ sudo make install
 Store a Personal Access Token (PAT) in macOS Keychain:
 
 ```bash
-./asana auth login --token "$ASANA_PAT"
+asana auth login --token "$ASANA_PAT"
 ```
 
 Non-secret config is stored in TOML:
@@ -33,19 +33,19 @@ Non-secret config is stored in TOML:
 Set default workspace explicitly (GID or exact name):
 
 ```bash
-./asana auth login --token "$ASANA_PAT" --default-workspace "<workspace-gid-or-name>"
+asana auth login --token "$ASANA_PAT" --default-workspace "<workspace-gid-or-name>"
 ```
 
 Check auth status:
 
 ```bash
-./asana auth status
+asana auth status
 ```
 
 Remove stored credentials:
 
 ```bash
-./asana auth logout
+asana auth logout
 ```
 
 Token precedence is:
@@ -58,13 +58,13 @@ Token precedence is:
 List tasks:
 
 ```bash
-./asana tasks list --workspace "<workspace-gid-or-name>"
+asana tasks list --workspace "<workspace-gid-or-name>"
 ```
 
 List tasks in a specific project:
 
 ```bash
-./asana tasks list --project <project-gid>
+asana tasks list --project <project-gid>
 ```
 
 `tasks list` workspace resolution order:
@@ -74,54 +74,54 @@ List tasks in a specific project:
 3. Single accessible workspace
 4. My Tasks fallback
 
-`./asana tasks` is a shortcut for `./asana tasks list`.
+`asana tasks` is a shortcut for `asana tasks list`.
 
 View one task:
 
 ```bash
-./asana tasks view <task-gid-or-url>
+asana tasks view <task-gid-or-url>
 ```
 
 Create a task:
 
 ```bash
-./asana tasks create --name "Draft spec" --workspace "<workspace-gid-or-name>"
+asana tasks create --name "Draft spec" --workspace "<workspace-gid-or-name>"
 ```
 
 Edit a task:
 
 ```bash
-./asana tasks edit <task-gid-or-url> --name "Updated title" --completed false
+asana tasks edit <task-gid-or-url> --name "Updated title" --completed false
 ```
 
 Add a comment:
 
 ```bash
-./asana tasks comment <task-gid-or-url> --body "LGTM"
+asana tasks comment <task-gid-or-url> --body "LGTM"
 ```
 
 Open task in browser:
 
 ```bash
-./asana tasks view <task-gid-or-url> --web
+asana tasks view <task-gid-or-url> --web
 ```
 
 Set due date:
 
 ```bash
-./asana tasks set-due <task-gid> --due-on 2026-04-10
+asana tasks set-due <task-gid> --due-on 2026-04-10
 ```
 
 Complete a task:
 
 ```bash
-./asana tasks complete <task-gid>
+asana tasks complete <task-gid>
 ```
 
 Search tasks:
 
 ```bash
-./asana tasks search --query "dashboard" --workspace "<workspace-gid-or-name>"
+asana tasks search --query "dashboard" --workspace "<workspace-gid-or-name>"
 ```
 
 ## Workspace Commands
@@ -129,19 +129,19 @@ Search tasks:
 List workspaces:
 
 ```bash
-./asana workspaces list
+asana workspaces list
 ```
 
 View one workspace:
 
 ```bash
-./asana workspaces view <workspace-gid-or-url>
+asana workspaces view <workspace-gid-or-url>
 ```
 
 Set default workspace for commands that use config fallback:
 
 ```bash
-./asana workspaces set-default "<workspace-gid-or-name>"
+asana workspaces set-default "<workspace-gid-or-name>"
 ```
 
 ## Project Commands
@@ -149,39 +149,39 @@ Set default workspace for commands that use config fallback:
 List projects in a workspace:
 
 ```bash
-./asana projects list --workspace "<workspace-gid-or-name>"
+asana projects list --workspace "<workspace-gid-or-name>"
 ```
 
 By default, archived projects are hidden. Include them when needed:
 
 ```bash
-./asana projects list --workspace "<workspace-gid-or-name>" --archived
+asana projects list --workspace "<workspace-gid-or-name>" --archived
 ```
 
 Limit and search projects by name:
 
 ```bash
-./asana projects list --limit 20 --search "card"
+asana projects list --limit 20 --search "card"
 ```
 
 List projects using configured default workspace:
 
 ```bash
-./asana projects list
+asana projects list
 ```
 
-`./asana projects` is a shortcut for `./asana projects list`.
+`asana projects` is a shortcut for `asana projects list`.
 
 View one project:
 
 ```bash
-./asana projects view <project-gid-or-url>
+asana projects view <project-gid-or-url>
 ```
 
 Open project in browser:
 
 ```bash
-./asana projects view <project-gid-or-url> --web
+asana projects view <project-gid-or-url> --web
 ```
 
 ## Section Commands
@@ -189,7 +189,7 @@ Open project in browser:
 List sections in a project:
 
 ```bash
-./asana sections list --project <project-gid-or-url>
+asana sections list --project <project-gid-or-url>
 ```
 
 ## Output
@@ -197,13 +197,13 @@ List sections in a project:
 Default output is text. Use JSON when needed:
 
 ```bash
-./asana --json="*" tasks list --workspace "<workspace-gid-or-name>"
+asana --json="*" tasks list --workspace "<workspace-gid-or-name>"
 ```
 
 Select specific JSON fields (gh-style):
 
 ```bash
-./asana --json=gid,name,completed tasks list --workspace "<workspace-gid-or-name>"
+asana --json=gid,name,completed tasks list --workspace "<workspace-gid-or-name>"
 ```
 
 Text output now includes scope context for list commands and prints explicit empty-result messages (for example, `No tasks found in My Tasks.`). Failures still return non-zero exit status.
@@ -213,7 +213,7 @@ Text output now includes scope context for list commands and prints explicit emp
 You can pass an Asana URL directly to the root command:
 
 ```bash
-./asana "https://app.asana.com/1/<workspace-gid>/project/<project-gid>/task/<task-gid>"
+asana "https://app.asana.com/1/<workspace-gid>/project/<project-gid>/task/<task-gid>"
 ```
 
 This automatically detects the resource type and renders the matching view command. Add `--web` to open that URL in your browser.
