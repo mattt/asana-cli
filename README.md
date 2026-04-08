@@ -132,6 +132,18 @@ List projects in a workspace:
 ./asana projects list --workspace "<workspace-gid-or-name>"
 ```
 
+By default, archived projects are hidden. Include them when needed:
+
+```bash
+./asana projects list --workspace "<workspace-gid-or-name>" --archived
+```
+
+Limit and search projects by name:
+
+```bash
+./asana projects list --limit 20 --search "card"
+```
+
 List projects using configured default workspace:
 
 ```bash
