@@ -22,16 +22,56 @@ type Client struct {
 }
 
 type Task struct {
-	GID         string `json:"gid"`
-	Name        string `json:"name"`
-	Completed   bool   `json:"completed,omitempty"`
-	Notes       string `json:"notes,omitempty"`
-	ResourceURL string `json:"resource_subtype,omitempty"`
-	DueOn       string `json:"due_on,omitempty"`
+	GID             string           `json:"gid"`
+	Name            string           `json:"name"`
+	Completed       bool             `json:"completed,omitempty"`
+	Notes           string           `json:"notes,omitempty"`
+	ResourceSubtype string           `json:"resource_subtype,omitempty"`
+	PermalinkURL    string           `json:"permalink_url,omitempty"`
+	DueOn           string           `json:"due_on,omitempty"`
+	CreatedAt       string           `json:"created_at,omitempty"`
+	ModifiedAt      string           `json:"modified_at,omitempty"`
+	Assignee        *CompactUser     `json:"assignee,omitempty"`
+	Projects        []CompactProject `json:"projects,omitempty"`
+	Memberships     []TaskMembership `json:"memberships,omitempty"`
+}
+
+type CompactUser struct {
+	GID  string `json:"gid"`
+	Name string `json:"name"`
+}
+
+type CompactProject struct {
+	GID  string `json:"gid"`
+	Name string `json:"name"`
+}
+
+type CompactSection struct {
+	GID  string `json:"gid"`
+	Name string `json:"name"`
+}
+
+type TaskMembership struct {
+	Project CompactProject `json:"project"`
+	Section CompactSection `json:"section"`
+}
+
+type Workspace struct {
+	GID            string `json:"gid"`
+	Name           string `json:"name"`
+	IsOrganization bool   `json:"is_organization,omitempty"`
+}
+
+type Project struct {
+	GID      string `json:"gid"`
+	Name     string `json:"name"`
+	Archived bool   `json:"archived,omitempty"`
 }
 
 type ListTasksParams struct {
 	WorkspaceGID string
+	ProjectGID   string
+	UserTaskList string
 	Assignee     string
 	Completed    string
 	Limit        int
@@ -89,10 +129,14 @@ func (c *Client) ListTasks(ctx context.Context, params ListTasksParams) ([]Task,
 	if params.WorkspaceGID != "" {
 		query.Set("workspace", params.WorkspaceGID)
 	}
+	if params.ProjectGID != "" {
+		query.Set("project", params.ProjectGID)
+	}
+	if params.UserTaskList != "" {
+		query.Set("user_task_list", params.UserTaskList)
+	}
 	if params.Assignee != "" {
 		query.Set("assignee", params.Assignee)
-	} else {
-		query.Set("assignee", "me")
 	}
 	if params.Completed != "" {
 		query.Set("completed_since", params.Completed)
@@ -110,6 +154,125 @@ func (c *Client) ListTasks(ctx context.Context, params ListTasksParams) ([]Task,
 		Data []Task `json:"data"`
 	}
 	if err := c.do(ctx, http.MethodGet, "tasks", query, nil, &response); err != nil {
+		return nil, err
+	}
+	return response.Data, nil
+}
+
+type UserTaskList struct {
+	GID       string `json:"gid"`
+	Workspace struct {
+		GID string `json:"gid"`
+	} `json:"workspace"`
+}
+
+type Me struct {
+	Workspaces []struct {
+		GID string `json:"gid"`
+	} `json:"workspaces"`
+}
+
+func (c *Client) ListWorkspaces(ctx context.Context) ([]Workspace, error) {
+	var response struct {
+		Data []Workspace `json:"data"`
+	}
+	if err := c.do(ctx, http.MethodGet, "workspaces", nil, nil, &response); err != nil {
+		return nil, err
+	}
+	return response.Data, nil
+}
+
+func (c *Client) GetWorkspace(ctx context.Context, workspaceGID string, fields []string) (Workspace, error) {
+	query := url.Values{}
+	if len(fields) > 0 {
+		query.Set("opt_fields", strings.Join(fields, ","))
+	}
+
+	var response struct {
+		Data Workspace `json:"data"`
+	}
+	if err := c.do(ctx, http.MethodGet, path.Join("workspaces", workspaceGID), query, nil, &response); err != nil {
+		return Workspace{}, err
+	}
+	return response.Data, nil
+}
+
+func (c *Client) ListProjects(ctx context.Context, workspaceGID string, fields []string) ([]Project, error) {
+	query := url.Values{}
+	query.Set("workspace", workspaceGID)
+	if len(fields) > 0 {
+		query.Set("opt_fields", strings.Join(fields, ","))
+	}
+
+	var response struct {
+		Data []Project `json:"data"`
+	}
+	if err := c.do(ctx, http.MethodGet, "projects", query, nil, &response); err != nil {
+		return nil, err
+	}
+	return response.Data, nil
+}
+
+func (c *Client) GetProject(ctx context.Context, projectGID string, fields []string) (Project, error) {
+	query := url.Values{}
+	if len(fields) > 0 {
+		query.Set("opt_fields", strings.Join(fields, ","))
+	}
+
+	var response struct {
+		Data Project `json:"data"`
+	}
+	if err := c.do(ctx, http.MethodGet, path.Join("projects", projectGID), query, nil, &response); err != nil {
+		return Project{}, err
+	}
+	return response.Data, nil
+}
+
+func (c *Client) GetMyUserTaskList(ctx context.Context) (UserTaskList, error) {
+	query := url.Values{}
+	query.Set("opt_fields", "workspace.gid")
+
+	var response struct {
+		Data UserTaskList `json:"data"`
+	}
+	if err := c.do(ctx, http.MethodGet, "users/me/user_task_list", query, nil, &response); err != nil {
+		return UserTaskList{}, err
+	}
+	if response.Data.GID == "" {
+		return UserTaskList{}, fmt.Errorf("missing user task list gid in response")
+	}
+	return response.Data, nil
+}
+
+func (c *Client) GetMe(ctx context.Context) (Me, error) {
+	query := url.Values{}
+	query.Set("opt_fields", "workspaces.gid")
+
+	var response struct {
+		Data Me `json:"data"`
+	}
+	if err := c.do(ctx, http.MethodGet, "users/me", query, nil, &response); err != nil {
+		return Me{}, err
+	}
+	return response.Data, nil
+}
+
+func (c *Client) ListUserTaskListTasks(ctx context.Context, userTaskListGID string, limit int, completedSince string, fields []string) ([]Task, error) {
+	query := url.Values{}
+	if limit > 0 {
+		query.Set("limit", fmt.Sprintf("%d", limit))
+	}
+	if completedSince != "" {
+		query.Set("completed_since", completedSince)
+	}
+	if len(fields) > 0 {
+		query.Set("opt_fields", strings.Join(fields, ","))
+	}
+
+	var response struct {
+		Data []Task `json:"data"`
+	}
+	if err := c.do(ctx, http.MethodGet, path.Join("user_task_lists", userTaskListGID, "tasks"), query, nil, &response); err != nil {
 		return nil, err
 	}
 	return response.Data, nil

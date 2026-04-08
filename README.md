@@ -1,0 +1,172 @@
+# asana
+
+Minimal Asana CLI for automation and fast human workflows.
+
+## Build
+
+```bash
+go build -o asana .
+```
+
+## Authentication
+
+Store a Personal Access Token (PAT) in macOS Keychain:
+
+```bash
+./asana auth login --token "$ASANA_PAT"
+```
+
+`auth login` onboarding behavior:
+
+- If your account has exactly one workspace, it is saved automatically as the default workspace.
+- If your account has multiple workspaces and you are in an interactive terminal, you can pick one immediately.
+- In non-interactive mode, login succeeds without prompting and you can configure later.
+
+Set default workspace explicitly (GID or exact name):
+
+```bash
+./asana auth login --token "$ASANA_PAT" --default-workspace "<workspace-gid-or-name>"
+```
+
+Check auth status:
+
+```bash
+./asana auth status
+```
+
+Remove stored credentials:
+
+```bash
+./asana auth logout
+```
+
+Token precedence is:
+
+1. `ASANA_PAT` environment variable
+2. macOS Keychain token
+
+## Task Commands
+
+List tasks:
+
+```bash
+./asana tasks list --workspace "<workspace-gid-or-name>"
+```
+
+List tasks in a specific project:
+
+```bash
+./asana tasks list --project <project-gid>
+```
+
+`tasks list` workspace resolution order:
+
+1. `--workspace <gid-or-name>`
+2. Configured `default_workspace_gid`
+3. Single accessible workspace
+4. My Tasks fallback
+
+`./asana tasks` is a shortcut for `./asana tasks list`.
+
+Get one task:
+
+```bash
+./asana tasks get <task-gid>
+```
+
+Create a task:
+
+```bash
+./asana tasks create --name "Draft spec" --workspace "<workspace-gid-or-name>"
+```
+
+Update a task:
+
+```bash
+./asana tasks update <task-gid> --name "Updated title" --completed false
+```
+
+Add a comment:
+
+```bash
+./asana tasks comment <task-gid> --text "LGTM"
+```
+
+Set due date:
+
+```bash
+./asana tasks set-due <task-gid> --due-on 2026-04-10
+```
+
+Complete a task:
+
+```bash
+./asana tasks complete <task-gid>
+```
+
+## Workspace Commands
+
+List workspaces:
+
+```bash
+./asana workspaces list
+```
+
+View one workspace:
+
+```bash
+./asana workspaces get <workspace-gid>
+```
+
+Set default workspace for commands that use config fallback:
+
+```bash
+./asana workspaces set-default "<workspace-gid-or-name>"
+```
+
+## Project Commands
+
+List projects in a workspace:
+
+```bash
+./asana projects list --workspace "<workspace-gid-or-name>"
+```
+
+List projects using configured default workspace:
+
+```bash
+./asana projects list
+```
+
+`./asana projects` is a shortcut for `./asana projects list`.
+
+View one project:
+
+```bash
+./asana projects get <project-gid>
+```
+
+## Output
+
+Default output is text. Use JSON when needed:
+
+```bash
+./asana --output json tasks list --workspace "<workspace-gid-or-name>"
+```
+
+Shortcut:
+
+```bash
+./asana --json tasks list --workspace "<workspace-gid-or-name>"
+```
+
+Text output now includes scope context for list commands and prints explicit empty-result messages (for example, `No tasks found in My Tasks.`). Failures still return non-zero exit status.
+
+## Config
+
+Non-secret config is stored in TOML:
+
+- macOS default: `~/Library/Application Support/asana/config.toml`
+- `XDG_CONFIG_HOME` is respected when set
+
+PAT is not stored in config; it is stored in Keychain.

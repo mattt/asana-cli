@@ -8,6 +8,7 @@ import (
 )
 
 var outputFormat string
+var jsonOutput bool
 
 var rootCmd = &cobra.Command{
 	Use:           "asana",
@@ -26,7 +27,11 @@ func currentOutputFormat() string {
 
 func init() {
 	rootCmd.PersistentFlags().StringVar(&outputFormat, "output", "text", "Output format: text or json")
+	rootCmd.PersistentFlags().BoolVar(&jsonOutput, "json", false, "Shortcut for --output json")
 	rootCmd.PersistentPreRunE = func(_ *cobra.Command, _ []string) error {
+		if jsonOutput {
+			outputFormat = "json"
+		}
 		return validateOutputFormat(outputFormat)
 	}
 
